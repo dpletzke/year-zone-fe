@@ -9,8 +9,45 @@ type normalDstInfo = {
   inNorth: boolean;
 };
 
-const fixDate = (date: string) => {
-  return moment(removeTime(makeDateThisYear(date)));
+/**
+ * Fixes DST dates that may cross year boundaries.
+ * 
+ * For timezones like Auckland, DST can end in the next calendar year
+ * (e.g., "2023-04-01T14:00:00Z"), but makeDateThisYear incorrectly
+ * forces it to the current year. This function detects and corrects
+ * such cases.
+ * 
+ * @param date - UTC datetime string for DST transition
+ * @param refTimezone - Reference timezone to convert the date to
+ * @returns Moment object with correct year
+ */
+const fixDate = (date: string, refTimezone: string) => {
+  // Parse the UTC date
+  const utcDate = moment.utc(date);
+  
+  // Convert to the reference timezone
+  const tzDate = utcDate.clone().tz(refTimezone);
+  
+  // Get the current calendar year
+  const currentYear = new Date().getFullYear();
+  
+  // If the parsed month is before the current month and this looks like
+  // a "next year" DST end date (typical for Southern Hemisphere),
+  // increment the year
+  const month = tzDate.month(); // 0-indexed
+  const currentMonth = new Date().getMonth();
+  
+  // DST end dates in Southern Hemisphere typically occur in March-April
+  // If we're before that month and it looks like next year's date, adjust
+  if (month <= 4 && currentMonth > 4) {
+    return moment.tz(
+      tzDate.clone().year(currentYear + 1).format(),
+      refTimezone
+    );
+  }
+  
+  // Otherwise, use the current year
+  return tzDate.year(currentYear);
 };
 
 const rangeUtils = (refTimezone: string) => ({
@@ -18,12 +55,8 @@ const rangeUtils = (refTimezone: string) => ({
     assert(timezone.dstInterval);
     const offset =
       timezone.dstInterval.dstOffsetToStandardTime.seconds / 60 / 60;
-    const start = fixDate(
-      moment.tz(timezone.dstInterval.dstStart, refTimezone).toString()
-    );
-    const end = fixDate(
-      moment.tz(timezone.dstInterval.dstEnd, refTimezone).toString()
-    );
+    const start = fixDate(timezone.dstInterval.dstStart, refTimezone);
+    const end = fixDate(timezone.dstInterval.dstEnd, refTimezone);
     const inNorth = start < end;
     return { offset, start, end, inNorth };
   },
